@@ -33,6 +33,18 @@ When given the abstract sentence *"The smart dog is fast"*, the model hallucinat
 
 **The Mathematical Reality:** The Multi30k dataset consists entirely of Flickr image captions. Because abstract concepts like "smart" cannot be easily photographed, those tokens carry almost zero statistical weight in the trained matrices. When the Decoder's attention mechanism hits an abstract void, it defaults to the most statistically probable physical action for a lone dog in a photography dataset. This explicitly demonstrates that while the system successfully maps syntax, its logic remains strictly bound by the linguistic domain of its training data.
 
+## Phase 2: The Autoregressive GPT Upgrade
+After proving the Seq2Seq translation architecture, the engine was refactored into a pure **Decoder-Only Generative Pre-trained Transformer (GPT)**.
+
+* **The Architecture:** The Encoder and Cross-Attention blocks were stripped out, leaving a streamlined stack of Masked Self-Attention and Feed-Forward layers.
+* **The Data:** The model was trained on the `tiny_shakespeare` dataset (1.1 million characters) using a custom-compiled Byte-Pair Encoding (BPE) subword tokenizer.
+* **The Generation Physics:** The greedy decoding loop was upgraded to include **Temperature** and **Top-K Sampling**, breaking the model out of deterministic statistical loops and injecting controlled creative variance.
+
+### The Compute vs. Context Limit
+While the model successfully learned vocabulary, syntax, and formatting (dialogue structures, colons, line breaks), it occasionally falls into repetition (e.g., *"thou dost thou dost"*). 
+
+This is an explicit demonstration of context limitations. The model was constrained to `max_seq_len = 128` and `num_layers = 4` to train on a single cloud GPU in under 5 minutes. When the context of a monologue exceeds 128 tokens, the model's attention mechanism loses the anchor of the original prompt and defaults to local statistical loops. This proves that while the tensor calculus maps syntax perfectly, sustained logical reasoning requires massive parameter depth and vast context windows.
+
 ## How to Run Locally
 
 ### 1. Environment Setup
