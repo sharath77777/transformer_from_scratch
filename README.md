@@ -1,55 +1,85 @@
-# Transformer from Scratch: English-to-German NLP Engine
+# Neural Networks From Scratch
 
-This repository contains a complete Sequence-to-Sequence (Seq2Seq) Natural Language Processing engine built entirely from scratch using raw PyTorch tensors. It implements the seminal "Attention Is All You Need" architecture to translate English text into German.
+A neural network library built entirely from raw `numpy` — no PyTorch, TensorFlow, JAX, or autograd. Every forward pass, every backward pass, and every gradient was derived by hand (chain rule, on paper) before being implemented and numerically verified.
 
-This project was built to deeply understand the mathematical and architectural foundations of Large Language Models, progressing from local CPU-bound algorithmic sorting to a cloud-scaled, GPU-accelerated linguistic translator.
+The goal wasn't just "make something that works" — it was to actually understand what's happening inside a neural network, rather than trusting a framework's autograd to do it for me.
 
-## Architecture Highlights
-* **Custom Multi-Head Attention:** Built from raw matrix multiplications with mathematically stable scaled dot-products.
-* **Absolute Positional Encodings:** Sine and cosine waves generated dynamically to provide temporal logic to the attention heads.
-* **Dynamic Padding Masks:** Custom PyTorch `collate_fn` ensures batches of varying sentence lengths are tightly packed, masking `<PAD>` zeros with `-1e9` to prevent attention sparsity and drastically reduce GPU compute time.
-* **Byte-Pair Encoding (BPE):** Replaced naive space-splitting with a Hugging Face subword tokenizer capped at a 10,000 vocabulary size to prevent Out-Of-Vocabulary (`<UNK>`) crashes on complex German compound words.
-* **Batched Autoregressive Inference:** Custom greedy decoding loop designed to handle dynamic lengths and track `<EOS>` tokens asynchronously across an entire batch during live generation.
+## What's implemented
 
-## Repository Evolution & Structure
-This repository contains two distinct phases of the build:
+**Core network (`nn/layers.py`, `nn/model.py`, `nn/losses.py`)**
+- `Neuron` — single logistic regression unit, hand-derived gradients
+- `Dense` — fully-connected layer with He initialization, ReLU/softmax activations, manual forward + backward
+- `Dropout` — inverted dropout with correct train/test scaling
+- `Sequential` — chains layers together, propagates gradients end-to-end
+- Numerically stable softmax + cross-entropy loss, with the softmax+CE gradient cancellation derived and exploited directly
 
-1. **The Sandbox (`toy_sandbox.py`)**
-   * The initial CPU-bound testing environment. 
-   * Used to validate the raw matrix math and positional encodings by overfitting the model on a toy sorting algorithm and a 10-sentence micro-dataset.
-2. **The Production Engine (`production_inference.py`)**
-   * The final architecture scaled for real-world NLP.
-   * Hooks directly into the trained BPE Tokenizer (`multi30k_bpe_tokenizer.json`) and the cloud-trained model weights (`production_translator.pth`) for live terminal inference.
+**Optimizers (`nn/optim.py`)**
+- `SGD`
+- `Momentum` — exponential moving average of gradients
+- `Adam` — adaptive per-parameter learning rates with bias correction
+- L2 weight decay (implemented at the optimizer level, not the layer level)
 
-## Training Pipeline & Cloud Compute
-The final production model was migrated to a Google Colab T4 GPU and trained on the **Multi30k Dataset** (29,000 professional English/German sentence pairs). 
-* **Hyperparameters:** `d_model=256`, `num_layers=3`, `num_heads=8`, `d_ff=512`.
-* **Performance:** Achieved convergence in ~10 epochs. By utilizing dynamic batch padding, the engine processed the entire 29,000-sentence dataset in ~25 seconds per epoch.
+**Convolutions (`nn/conv.py`)**
+- Naive nested-loop convolution (for correctness verification)
+- Vectorized convolution via the `im2col` trick — patches flattened and extracted as one big matrix multiply instead of Python loops
+- Multi-filter, multi-channel forward pass
+- Full backward pass: `dBias`, `dFilters`, and `dImage` — the last derived from raw chain-rule expansion, generalizing into the "flip the filter 180°, pad, and convolve" result, verified against numerical gradient checking
+- `Conv2D` — a full layer class (batched, He-initialized, plugs directly into `Sequential` and every optimizer with no special-casing)
 
-## Technical Autopsy: Data Domain Bias
-While the model accurately translates standard sentences (e.g., *A brown dog runs on the grass -> Ein brauner Hund rennt auf dem Gras*), it intentionally exposes a critical limitation of dataset curation: **Domain Bias**.
+**Pooling & reshaping (`nn/layers.py`)**
+- `MaxPool2D` — forward takes the max over non-overlapping windows; backward routes gradient only to the position that was the max, verified with gradient checking
+- `Flatten` — bridges the `(m, C, H, W)` convolutional convention and the `(n_in, m)` dense-layer convention, both directions
 
-When given the abstract sentence *"The smart dog is fast"*, the model hallucinates and outputs *"Der Hund schüttelt sich"* (The dog shakes itself). 
+**A complete, working CNN**
+- `Conv2D → MaxPool2D → Flatten → Dense → Dense(softmax)`, trained end-to-end on real MNIST images, every gradient flowing through every layer type derived and verified by hand
 
-**The Mathematical Reality:** The Multi30k dataset consists entirely of Flickr image captions. Because abstract concepts like "smart" cannot be easily photographed, those tokens carry almost zero statistical weight in the trained matrices. When the Decoder's attention mechanism hits an abstract void, it defaults to the most statistically probable physical action for a lone dog in a photography dataset. This explicitly demonstrates that while the system successfully maps syntax, its logic remains strictly bound by the linguistic domain of its training data.
+**Data (`nn/data.py`)**
+- Raw MNIST IDX-format binary parser, written from the file spec (no helper libraries)
 
-## Phase 2: The Autoregressive GPT Upgrade
-After proving the Seq2Seq translation architecture, the engine was refactored into a pure **Decoder-Only Generative Pre-trained Transformer (GPT)**.
+**Verification (`test/`)**
+- Numerical gradient checking for both the dense network and the convolution backward pass — every custom gradient is checked against finite-difference approximation before being trusted in training
 
-* **The Architecture:** The Encoder and Cross-Attention blocks were stripped out, leaving a streamlined stack of Masked Self-Attention and Feed-Forward layers.
-* **The Data:** The model was trained on the `tiny_shakespeare` dataset (1.1 million characters) using a custom-compiled Byte-Pair Encoding (BPE) subword tokenizer.
-* **The Generation Physics:** The greedy decoding loop was upgraded to include **Temperature** and **Top-K Sampling**, breaking the model out of deterministic statistical loops and injecting controlled creative variance.
+## Results
 
-### The Compute vs. Context Limit
-While the model successfully learned vocabulary, syntax, and formatting (dialogue structures, colons, line breaks), it occasionally falls into repetition (e.g., *"thou dost thou dost"*). 
+| Model | Optimizer | Test Accuracy |
+|---|---|---|
+| MLP (784→128→64→10) | SGD | 97.75% |
+| MLP (784→128→64→10) | Momentum | 97.46% |
+| MLP (784→128→64→10) | Adam | 97.94% |
+| CNN (Conv→Pool→Dense→Dense) | Adam | 93.30% |
 
-This is an explicit demonstration of context limitations. The model was constrained to `max_seq_len = 128` and `num_layers = 4` to train on a single cloud GPU in under 5 minutes. When the context of a monologue exceeds 128 tokens, the model's attention mechanism loses the anchor of the original prompt and defaults to local statistical loops. This proves that while the tensor calculus maps syntax perfectly, sustained logical reasoning requires massive parameter depth and vast context windows.
+The MLP results are trained on the full 60,000-example MNIST training set. The CNN result is from just 5,000 training examples and 5 epochs (the from-scratch `Conv2D` layer loops over each image in Python rather than being fully vectorized across the batch, so full-dataset training is slow) — getting within ~4.5 points of the fully-trained MLP on a fraction of the data and epochs is a good sign the convolutional structure is learning efficiently. Training the CNN on the full dataset for more epochs is a natural next step.
 
-## How to Run Locally
+## What I learned along the way
 
-### 1. Environment Setup
-Clone the repository and install the required dependencies:
+Some of this project's most useful moments came from things *not* working as expected:
+- Dropout and L2 regularization don't universally help — on a small-data overfitting experiment, both underperformed doing nothing under certain hyperparameter choices (dropout too aggressive on a narrow layer; L2 interacting poorly with Adam's adaptive scaling, which is part of the real-world motivation for AdamW).
+- Gradient checking caught real bugs before they wasted hours of debugging a training run.
+- The convolution backward pass ("flip and convolve") isn't just a rule to memorize — it falls directly out of the chain rule once you track which filter weight touches which pixel across all sliding-window positions.
+- A loop-based, per-image convolution is correct but genuinely slow — a real lesson in why frameworks invest heavily in fully vectorized (or GPU-parallelized) convolution implementations rather than looping over the batch dimension in Python.
+
+## Project structure
+
+```
+nn/
+  layers.py     # Neuron, Dense, Dropout, MaxPool2D, Flatten
+  losses.py     # softmax, cross-entropy
+  model.py      # Sequential
+  optim.py      # SGD, Momentum, Adam (+ L2 weight decay)
+  conv.py       # convolution forward + backward, Conv2D layer
+  data.py       # MNIST IDX parser
+test/
+  test_gradients.py            # numerical gradient checking (dense network)
+  test_conv_backward_multi.py  # numerical gradient checking (convolution)
+train.py                  # MLP training on full MNIST
+train_overfit_demo.py     # regularization experiments
+train_cnn.py               # CNN training on MNIST subset
+```
+
+## Running it
+
 ```bash
-git clone [https://github.com/YOUR_USERNAME/transformer_from_scratch.git](https://github.com/YOUR_USERNAME/transformer_from_scratch.git)
-cd transformer_from_scratch
-pip install torch tokenizers
+python train.py
+```
+
+Requires only `numpy` (and `matplotlib` if you want to plot loss/accuracy curves). MNIST files should be placed in the working directory in raw IDX format (`train-images.idx3-ubyte`, etc.).
